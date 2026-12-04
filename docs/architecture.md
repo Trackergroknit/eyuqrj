@@ -1,0 +1,140 @@
+# Architecture overview
+
+Finanzr is a self-hosted application intended for one household or a small
+team. The public application uses Vue for the frontend, Django REST Framework
+for the API and PostgreSQL for operational data.
+
+## Runtime components
+
+```text
+Browser
+  │ sessions + CSRF
+  ▼
+Vue 3 / TypeScript ── REST/JSON ── Django + DRF
+                                      │
+                         ┌────────────┴────────────┐
+                         ▼                         ▼
+                    PostgreSQL              market-data providers
+
+Python domain and importer packages provide framework-independent financial
+rules and import contracts. Docker Compose supplies the local and
+production-oriented process boundaries.
+```
+
+- `frontend/` contains the Vue shell, views, components, API client, charts and
+  i18n catalogs.
+- `backend/` contains Django settings, models, migrations, API views,
+  authentication, workspace permissions and management commands.
+- `finanzr/domain/` contains framework-independent money and portfolio rules.
+- `finanzr/importers/` contains deterministic parsers and their public metadata
+  contracts.
+
+## API module ownership
+
+`backend/apps/api/urls.py` imports endpoint functions directly from their owning
+modules. There is no aggregate `views.py` or compatibility export facade.
+
+- `context.py` resolves the session workspace; `permissions.py` owns write-role
+  checks and the separate demo-account restriction. `request_data.py` contains
+  shared request parsing.
+- `account_views.py` handles accounts and savings/manual-investment snapshots.
+  `transaction_views.py` handles traded movements; `instrument_views.py` handles
+  catalogue identities; `market_views.py` handles prices, charts and splits.
+- `analysis_views.py`, `performance_views.py` and `overview_views.py` own position
+  analysis, historical investment performance and consolidated overview routes.
+  Manual portfolio, real estate and budget routes have their own view modules.
+- Domain query modules provide data shared by endpoints and exports. They do not
+  import view modules. Projection modules translate between stored records,
+  private calculation inputs and public response fields.
+- `privacy.py` builds the v4 export from those readers and projections rather
+  than invoking decorated HTTP endpoints. Its archival rules and per-section
+  errors remain part of the existing export contract.
+
+Backend API tests follow these domains. Shared fixtures provide a session and
+only the financial records needed by each domain; the full seed remains for
+cross-domain integration and export cases. Pure financial rules remain in
+`finanzr/domain/` and do not depend on HTTP or Django.
+
+## Ownership and boundaries
+
+Every financial row is owned by a workspace. Django resolves the active
+workspace from the authenticated session and applies role checks at the API
+boundary; clients must not select another user's workspace by posting an ID.
+The roles are `owner`, `editor` and `viewer`. Market metadata may be shared,
+but transactions, balances, imports, audit events and settings remain scoped to
+the owning workspace.
+
+Administrative user creation provisions a new, empty personal workspace and an
+`owner` membership for that user. It must not grant access to the administrator's
+active workspace. The membership model remains the extension point for future
+shared workspaces; sharing must be an explicit operation rather than a side
+effect of creating an account.
+
+PostgreSQL is the operational store for the Django path. Migrations are the
+schema contract. Backups are encrypted by management commands and must be
+stored outside the source checkout. Secrets are supplied through environment
+or a deployment secret store, never through fixtures or source control.
+
+## Data flow
+
+1. A user authenticates through Django sessions; browser mutations include the
+   CSRF token.
+2. Vue requests workspace-scoped resources from the REST API.
+3. API views authorize the action and delegate financial calculations to domain
+   services or model/application services.
+4. Imports parse a broker statement into a normalized result, report unsupported
+   rows, and persist idempotently using provider operation identifiers.
+5. Market data is optional external input. The application stores currency and
+   conversion snapshots so historical reporting is reproducible.
+6. Vue renders the result and localizes user-facing messages using the selected
+   language, with English as the technical fallback.
+
+The workspace export is currently `finanzr-workspace-v4`. This document-level
+version records native UUID/English account, instrument, and market-price projections for
+savings, manual investments, funds, stocks, and crypto, including
+legacy-origin rows and archived history for complete exports. Instrument
+identities are represented by their typed `identifiers` list; legacy IDs and
+raw metadata are not exported. Traded orders use the same strict
+English transaction DTO as the HTTP API; provider `external_id`, import batch
+links, and raw metadata remain private import storage. Pure position and
+performance calculations consume separate private Spanish-shaped projections
+so importer records and financial formulas remain unchanged. The three analysis
+routes convert the private position result at the HTTP boundary to a native
+DTO keyed by the workspace-visible instrument UUID. The investment-performance
+route likewise converts the private calculation rows once at the HTTP boundary
+to the shared native envelope `range`, `account_id`, `base_currency`, and
+`data` points with `date`, `value`, `invested`, `pnl`, and `pnl_percent`. Its
+`kind` is supplied by the route and is not duplicated in the response. The
+common fields are
+`instrument_id`, `kind`, `name`, `quantity`, `cost`, `current_price`,
+`current_value`, `unrealized_pnl`, `realized_pnl`, `currency`, and
+`base_currency`; funds additionally expose `asset_class`, `subtype`,
+`average_price`, and `return_percent`. Canonical ISIN/symbol values remain
+private identity inputs and are not public position aliases. There is no
+parallel HTTP compatibility route.
+
+## Deployment shape
+
+Development uses `compose.yaml` with PostgreSQL, Django's development server
+and Vite. The production-oriented compose file builds a Gunicorn backend and a
+static frontend behind the configured ingress. Operators must provide their own
+HTTPS, DNS, firewall, secret and backup policy; no public host or operator
+identity is encoded in this repository.
+
+## Design records
+
+The workspace boundary, unified account/transaction model and portfolio
+projection are recorded in:
+
+- [`adr/0001-workspace-data-boundary.md`](adr/0001-workspace-data-boundary.md)
+- [`adr/0002-unified-accounts-and-transactions.md`](adr/0002-unified-accounts-and-transactions.md)
+- [`adr/0003-portfolio-as-calculated-projection.md`](adr/0003-portfolio-as-calculated-projection.md)
+- [`adr/0004-personal-workspace-provisioning.md`](adr/0004-personal-workspace-provisioning.md)
+
+Changes that alter data ownership, authentication, import semantics, currency
+conversion or backup/restore should add or update an ADR and focused tests.
+
+
+---
+
+[📡 free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)

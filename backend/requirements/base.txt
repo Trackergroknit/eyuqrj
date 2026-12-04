@@ -1,0 +1,8 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+Django>=6.1,<6.2
+djangorestframework>=3.17.2,<3.19
+drf-spectacular>=0.28,<0.29
+psycopg[binary]>=3.3.4,<3.4
+python-json-logger>=4.2.0,<5
+gunicorn>=26.1.0,<27
+cryptography>=50.0.1,<51
